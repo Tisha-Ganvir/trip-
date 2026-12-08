@@ -1,7 +1,7 @@
 # TripSplit
 Collaborative group trip planner: multi-stop routes, per-leg travel modes, expense tracking with late-joiner rules, live balances and a minimised settlement plan.
 
-**Live:** <your-vercel-url> · **Code:** <your-github-url>
+**Live:** https://trip-ashy-five.vercel.app/ · **Code:** https://github.com/Tisha-Ganvir/trip-
 
 ## Features
 - Create a trip (name, origin, destination, dates, currency); join via code or link `#CODE`
