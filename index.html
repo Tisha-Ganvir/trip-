@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>TripSplit</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f6fb;--card:#fff;--tx:#1a1740;--mu:#6b6a85;--pr:#ff8a2b;--nv:#1a1060;--ln:#e4e3ef;--ok:#1a9d5b;--bad:#d64545;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12112a;--card:#1d1b3d;--tx:#f0efff;--mu:#a09fc0;--nv:#8f86ff;--ln:#33305a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#12112a;--card:#1d1b3d;--tx:#f0efff;--mu:#a09fc0;--nv:#8f86ff;--ln:#33305a;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:640px;margin:0 auto;padding:14px 14px 80px}
+h1{font-size:22px;margin:0}h2{font-size:17px;margin:16px 0 8px}small,.mu{color:var(--mu)}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:14px;padding:12px;margin:8px 0}
+input,select,textarea,button{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--ln);border-radius:10px;padding:9px;max-width:100%}
+input,select{width:100%}label{display:block;font-size:12px;color:var(--mu);margin:8px 0 2px}
+button{cursor:pointer;background:var(--card)}button.p{background:var(--pr);border-color:var(--pr);color:#fff;font-weight:600}
+button.g{border:0;background:none;color:var(--nv);padding:4px 8px}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.row>.f{flex:0 0 auto}
+nav{display:flex;gap:4px;position:sticky;top:env(safe-area-inset-top,0px);background:var(--bg);padding:8px 0;z-index:5}
+nav button{flex:1;padding:8px 2px;font-size:13px}nav button.on{background:var(--nv);color:#fff;border-color:var(--nv)}
+.pos{color:var(--ok);font-weight:600}.neg{color:var(--bad);font-weight:600}
+.bar{height:10px;border-radius:5px;background:var(--pr);min-width:2px}.leg{text-align:center;color:var(--mu);font-size:13px;padding:2px 0}
+.tag{font-size:11px;background:var(--ln);border-radius:8px;padding:2px 7px;margin-left:4px}
+.err{background:#d6454522;color:var(--bad);padding:8px;border-radius:10px;margin:8px 0}
+.sp{display:flex;justify-content:space-between;gap:8px}
+</style><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+</head><body><main id="app"><p class="mu">Loading…</p></main>
+<script>
+const $=s=>document.querySelector(s),app=$('#app');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const MODES={car:'🚗 Car/Cab',bus:'🚌 Bus',train:'🚆 Train',flight:'✈️ Flight',bike:'🏍️ Bike',walk:'🚶 Walk'};
+const CATS=['stay','food','transport','activities','shopping','other'];
+const today=()=>new Date().toISOString().slice(0,10);
+let db,uid,code,T=null,M=[],ST=[],EX=[],tab='route',unsubs=[],err='',formOpen=false,draft={};
+const fmt=c=>{try{return new Intl.NumberFormat(undefined,{style:'currency',currency:T.cur}).format(c/100)}catch(e){return(c/100).toFixed(2)}};
+const me=()=>M.find(m=>m.id===uid),isAdmin=()=>T&&T.admin===uid,name=id=>esc((M.find(m=>m.id===id)||{}).name||'?');
+const elig=(m,d)=>m.joined<=d&&(!m.left||d<=m.left);
+const T_='docs',par=p=>p.split('/').slice(0,-1).join('/');
+const snap=(p,r)=>({id:p.split('/').pop(),exists:!!r,data:()=>r?r.data:undefined});
+const chk=r=>{if(r.error)throw r.error;return r};
+function sub(f){const ch=sb.channel('c'+Math.random().toString(36).slice(2)).on('postgres_changes',{event:'*',schema:'public',table:T_},()=>f()).subscribe();const iv=setInterval(f,6000);return()=>{sb.removeChannel(ch);clearInterval(iv)}}
+function docRef(path){const r={id:path.split('/').pop(),path,
+ async get(){const x=chk(await sb.from(T_).select('data').eq('path',path).maybeSingle());return snap(path,x.data)},
+ async set(d){chk(await sb.from(T_).upsert({path,parent:par(path),data:d}))},
+ async update(d){chk(await sb.rpc('merge_doc',{p:path,d}))},
+ async delete(){chk(await sb.from(T_).delete().eq('path',path))},
+ onSnapshot(n,e){const f=()=>r.get().then(n,e);f();return sub(f)},
+ collection:c=>colRef(path+'/'+c)};return r}
+function colRef(path){const c={path,
+ async get(){const x=chk(await sb.from(T_).select('path,data').eq('parent',path));return{docs:x.data.map(o=>snap(o.path,o))}},
+ doc:id=>docRef(path+'/'+(id||crypto.randomUUID().slice(0,8))),
+ async add(d){const r=c.doc();await r.set(d);return r},
+ onSnapshot(n,e){const f=()=>c.get().then(n,e);f();return sub(f)}};return c}
+let sb;
+async function init(){
+ try{sb=supabase.createClient(CONFIG.SUPABASE_URL,CONFIG.SUPABASE_ANON_KEY)}catch(e){app.innerHTML='<div class="err">Missing Supabase config. Edit config.js.</div>';return}
+ db={doc:docRef,collection:colRef};
+ try{uid=localStorage.getItem('ts_uid')}catch(e){}
+ if(!uid){uid='u'+Math.random().toString(36).slice(2,9);try{localStorage.setItem('ts_uid',uid)}catch(e){}}
+ code=location.hash.slice(1).toUpperCase();code?open(code):home()}
+function newUser(){try{localStorage.setItem('ts_uid','u'+Math.random().toString(36).slice(2,9))}catch(e){}location.reload()}
+async function seed(){const c='DEMO'+Math.random().toString(36).slice(2,5).toUpperCase(),dt=n=>new Date(Date.now()+(n-5)*864e5).toISOString().slice(0,10),b='trips/'+c;
+ try{await db.doc(b).set({name:'Rajasthan Trip',origin:'Delhi',dest:'Udaipur',start:dt(0),end:dt(5),cur:'INR',admin:uid,closed:false});
+ for(const[i,n,d]of [[uid,'Aman',0],['riya','Riya',0],['karan','Karan',0],['neha','Neha',3]])await db.doc(`${b}/members/${i}`).set({name:n,joined:dt(d),left:null});
+ const st=[['Delhi','train'],['Jaipur','car'],['Ajmer','car'],['Pushkar','bus'],['Udaipur','car']];
+ for(let i=0;i<st.length;i++)await db.doc(`${b}/stops/s${i}`).set({name:st[i][0],order:i*100,mode:st[i][1],notes:'',at:''});
+ const ex=[['Jaipur hotel',9000,'stay',0,uid,[uid,'riya','karan'],1],['Dinner in Jaipur',2400,'food',1,'riya',[uid,'riya','karan'],0],['Scooter rental',1200,'transport',3,'karan',[uid,'riya','karan','neha'],0]];
+ for(const[t,a,ct,d,p,w,f]of ex)await db.collection(b+'/expenses').add({title:t,amt:a*100,cat:ct,date:dt(d),paid:p,shares:eq(a*100,w),fixed:!!f,by:uid});
+ open(c)}catch(e){flash('Demo failed: '+(e.message||e.code))}}
+function home(){unsubs.forEach(f=>f());unsubs=[];T=null;history.replaceState(null,'',location.pathname);
+ app.innerHTML=`<h1>🧭 TripSplit</h1><p class="mu">Plan routes, track expenses, settle fairly.</p><p><button onclick="seed()">⚡ Load Rajasthan demo trip</button> <button onclick="newUser()">Switch demo user</button></p>${err?`<div class="err">${esc(err)}</div>`:''}
+ <div class="card"><h2>Create a trip</h2><label>Your name</label><input id="cn"><label>Trip name</label><input id="tn">
+ <div class="row"><div><label>Origin</label><input id="to"></div><div><label>Destination</label><input id="td"></div></div>
+ <div class="row"><div><label>Start</label><input type="date" id="ts" value="${today()}"></div><div><label>End</label><input type="date" id="te" value="${today()}"></div>
+ <div><label>Currency</label><select id="tc"><option>INR</option><option>USD</option><option>EUR</option><option>GBP</option></select></div></div>
+ <p><button class="p" onclick="create()">Create trip</button></p></div>
+ <div class="card"><h2>Join with a code</h2><label>Your name</label><input id="jn"><label>Join code</label><input id="jc" style="text-transform:uppercase">
+ <label>Joining date (you're charged only from this date)</label><input type="date" id="jd" value="${today()}"><p><button class="p" onclick="join()">Join trip</button></p></div>`}
+async function create(){const v=i=>$('#'+i).value.trim();
+ if(!v('cn')||!v('tn')||!v('to')||!v('td'))return flash('Fill name, trip, origin and destination.');
+ const c=Math.random().toString(36).slice(2,8).toUpperCase();
+ try{await db.doc('trips/'+c).set({name:v('tn'),origin:v('to'),dest:v('td'),start:v('ts'),end:v('te'),cur:v('tc'),admin:uid,closed:false});
+ await db.doc(`trips/${c}/members/${uid}`).set({name:v('cn'),joined:v('ts'),left:null});
+ await db.doc(`trips/${c}/stops/s0`).set({name:v('to'),order:0,mode:'car',notes:'',at:''});
+ await db.doc(`trips/${c}/stops/s1`).set({name:v('td'),order:1000,mode:'car',notes:'',at:''});
+ open(c)}catch(e){flash('Could not create trip: '+(e.message||e.code))}}
+async function join(){const n=$('#jn').value.trim(),c=$('#jc').value.trim().toUpperCase(),d=$('#jd').value;
+ if(!n||!c)return flash('Enter your name and the code.');
+ try{const t=await db.doc('trips/'+c).get();if(!t.exists)return flash('No trip with that code.');
+ const m=await db.doc(`trips/${c}/members/${uid}`).get();
+ if(!m.exists)await db.doc(`trips/${c}/members/${uid}`).set({name:n,joined:d,left:null});open(c)}catch(e){flash('Could not join: '+(e.message||e.code))}}
+function flash(m){err=m;const e=document.createElement('div');e.className='err';e.textContent=m;app.prepend(e);setTimeout(()=>e.remove(),4000)}
+function open(c){code=c;location.hash=c;unsubs.forEach(f=>f());const chg={};const ref=db.doc('trips/'+c);
+ const bad=e=>{err='Connection problem. Refresh to retry.'};
+ unsubs=[ref.onSnapshot(s=>{if(!s.exists){err='Trip not found.';return home()}const j=JSON.stringify(s.data());if(j===chg.t)return;chg.t=j;T=s.data();draw()},bad),
+ ...[['members',x=>M=x],['stops',x=>ST=x],['expenses',x=>EX=x]].map(([k,set])=>ref.collection(k).onSnapshot(s=>{const n=s.docs.map(d=>({id:d.id,...d.data()})),j=JSON.stringify(n);if(j===chg[k])return;chg[k]=j;set(n);draw()},bad))]}
+function draw(){if(!T)return;
+ if(!me()){app.innerHTML=`<h1>${esc(T.name)}</h1><div class="card"><p>Join this trip as a member.</p><label>Your name</label><input id="jn"><input type="hidden" id="jc" value="${esc(code)}"><label>Joining date</label><input type="date" id="jd" value="${today()}"><p><button class="p" onclick="join()">Join</button></p></div>`;return}
+ const ae=document.activeElement;if(ae&&ae.matches('input,select,textarea')&&ae.id!=='')return;
+ const tabs={route:'🗺️ Route',exp:'💸 Expenses',ppl:'👥 People',sum:'📊 Summary'};
+ app.innerHTML=`<div class="sp"><div><h1>${esc(T.name)}</h1><small>${esc(T.origin)} → ${esc(T.dest)} · ${esc(T.start)} to ${esc(T.end)}${T.closed?'<span class="tag">Closed</span>':''}</small></div><button class="g f" onclick="home()">Exit</button></div>
+ <nav>${Object.entries(tabs).map(([k,v])=>`<button class="${tab===k?'on':''}" onclick="tab='${k}';draw()">${v}</button>`).join('')}</nav>${err?`<div class="err">${esc(err)}</div>`:''}${{route:vRoute,exp:vExp,ppl:vPpl,sum:vSum}[tab]()}`}
+const sorted=()=>[...ST].sort((a,b)=>a.order-b.order);
+function vRoute(){const s=sorted();return s.map((x,i)=>`<div class="card"><div class="row"><input value="${esc(x.name)}" onchange="upS('${x.id}','name',this.value)" aria-label="Stop name"><span class="f">${i==0?'Start':i==s.length-1?'End':'Stop '+i}</span></div>
+ <div class="row"><div><label>Arrive</label><input type="datetime-local" value="${esc(x.at)}" onchange="upS('${x.id}','at',this.value)"></div><div><label>Stay</label><input value="${esc(x.stay||'')}" placeholder="e.g. 2 nights" onchange="upS('${x.id}','stay',this.value)"></div></div>
+ <label>Notes</label><input value="${esc(x.notes)}" onchange="upS('${x.id}','notes',this.value)">
+ <div class="row" style="margin-top:8px"><button onclick="mv(${i},-1)" ${i<2?'disabled':''}>↑</button><button onclick="mv(${i},1)" ${i==0||i>=s.length-2?'disabled':''}>↓</button><button onclick="addS(${i})">+ Stop after</button>${i&&i<s.length-1?`<button onclick="delS('${x.id}')">Delete</button>`:''}</div></div>
+ ${i<s.length-1?`<div class="leg">↓ <select style="width:auto" onchange="upS('${x.id}','mode',this.value)">${Object.entries(MODES).map(([k,v])=>`<option value="${k}" ${x.mode===k?'selected':''}>${v}</option>`).join('')}</select></div>`:''}`).join('')}
+async function upS(id,k,v){try{await db.doc(`trips/${code}/stops/${id}`).update({[k]:v})}catch(e){flash('Save failed')}}
+async function addS(i){const s=sorted(),o=(s[i].order+s[i+1].order)/2;try{await db.collection(`trips/${code}/stops`).add({name:'New stop',order:o,mode:s[i].mode,notes:'',at:''})}catch(e){flash('Save failed')}}
+async function delS(id){await db.doc(`trips/${code}/stops/${id}`).delete()}
+async function mv(i,d){const s=sorted(),a=s[i],b=s[i+d];if(!b)return;await Promise.all([upS(a.id,'order',b.order),upS(b.id,'order',a.order)])}
+function vPpl(){const n=net();return `<div class="card"><small>Share this join code</small><h1 style="letter-spacing:3px">${esc(code)}</h1><small>Link: ${esc(location.href.split('#')[0])}#${esc(code)}</small></div>`+
+ M.map(m=>`<div class="card"><div class="sp"><b>${esc(m.name)}${m.id===T.admin?'<span class="tag">Admin</span>':''}</b><span class="${n[m.id]>=0?'pos':'neg'}">${n[m.id]>=0?'is owed ':'owes '}${fmt(Math.abs(n[m.id]||0))}</span></div>
+ <small>Joined ${esc(m.joined)}${m.left?' · left '+esc(m.left):''}</small>${isAdmin()&&m.id!==T.admin?`<div style="margin-top:6px">${m.left?`<button onclick="setL('${m.id}',null)">Rejoin</button>`:`<button onclick="setL('${m.id}','${today()}')">Mark as left today</button>`}</div>`:''}</div>`).join('')}
+async function setL(id,v){await db.doc(`trips/${code}/members/${id}`).update({left:v})}
+function vExp(){const sx=EX.slice().sort((a,b)=>b.date.localeCompare(a.date));
+ return (T.closed?'<p class="mu">Trip is closed. Expenses are locked.</p>':`<button class="p" onclick="formOpen=!formOpen;draft={};draw()" style="width:100%">${formOpen?'Cancel':'+ Add expense'}</button>${formOpen?form():''}`)+
+ (sx.length?sx.map(e=>`<div class="card"><div class="sp"><b>${esc(e.title)}${e.fixed?'<span class="tag">pre-booked</span>':''}</b><b>${fmt(e.amt)}</b></div><small>${esc(e.cat)} · ${esc(e.date)} · paid by ${name(e.paid)} · split ${Object.keys(e.shares).length}</small>${isAdmin()?` <button class="g" onclick="delE('${e.id}')">Delete</button>`:''}</div>`).join(''):'<div class="card mu">No expenses yet. Add the first one!</div>')}
+function form(){const d=draft.date||today(),t=draft.type||'equal';return `<div class="card"><label>Title</label><input id="et" value="${esc(draft.title||'')}"><div class="row"><div><label>Amount</label><input id="ea" type="number" inputmode="decimal" value="${esc(draft.amt||'')}"></div>
+ <div><label>Date</label><input id="ed" type="date" value="${d}" onchange="keep();draw()"></div></div><div class="row"><div><label>Category</label><select id="ec">${CATS.map(c=>`<option ${draft.cat===c?'selected':''}>${c}</option>`).join('')}</select></div>
+ <div><label>Paid by</label><select id="ep">${M.map(m=>`<option value="${m.id}" ${(draft.paid||uid)===m.id?'selected':''}>${esc(m.name)}</option>`).join('')}</select></div></div>
+ <div class="row"><div><label>Split</label><select id="es" onchange="keep();draw()"><option value="equal">Equal</option><option value="exact" ${t=='exact'?'selected':''}>Exact amounts</option></select></div>
+ <div><label>&nbsp;</label><label style="margin:0"><input type="checkbox" id="ef" style="width:auto" ${draft.fixed?'checked':''}> Pre-booked cost</label></div></div><label>Split among</label>
+ ${M.map(m=>{const ok=elig(m,d),on=draft.who?draft.who.includes(m.id):ok,dis=!ok&&!isAdmin();return `<div class="row"><label style="margin:0;display:flex;gap:6px;align-items:center"><input type="checkbox" class="w" value="${m.id}" style="width:auto" ${on&&!dis?'checked':''} ${dis?'disabled':''}> ${esc(m.name)}${ok?'':' <small>(not on trip that day'+(isAdmin()?', admin can include':'')+')</small>'}</label>${t=='exact'?`<input class="x" data-id="${m.id}" type="number" inputmode="decimal" placeholder="0" value="${esc((draft.ex||{})[m.id]||'')}">`:''}</div>`}).join('')}
+ <p><button class="p" onclick="saveE()">Save expense</button></p></div>`}
+function keep(){draft={title:$('#et').value,amt:$('#ea').value,date:$('#ed').value,cat:$('#ec').value,paid:$('#ep').value,type:$('#es').value,fixed:$('#ef').checked,who:[...document.querySelectorAll('.w:checked')].map(x=>x.value),ex:Object.fromEntries([...document.querySelectorAll('.x')].map(x=>[x.dataset.id,x.value]))}}
+function eq(amt,ids){const n=ids.length,b=Math.floor(amt/n),r=amt-b*n,o={};[...ids].sort().forEach((id,i)=>o[id]=b+(i<r?1:0));return o}
+async function saveE(){keep();const d=draft,amt=Math.round(parseFloat(d.amt)*100);
+ if(!d.title.trim()||!(amt>0))return flash('Enter a title and a valid amount.');if(!d.who.length)return flash('Pick at least one person.');
+ let sh;if(d.type=='equal')sh=eq(amt,d.who);else{sh={};d.who.forEach(id=>sh[id]=Math.round((parseFloat(d.ex[id])||0)*100));
+  const s=Object.values(sh).reduce((a,b)=>a+b,0);if(s!==amt)return flash(`Exact amounts total ${fmt(s)} but expense is ${fmt(amt)}.`)}
+ try{await db.collection(`trips/${code}/expenses`).add({title:d.title.trim(),amt,cat:d.cat,date:d.date,paid:d.paid,shares:sh,fixed:!!d.fixed,by:uid});formOpen=false;draft={};draw()}catch(e){flash('Save failed: '+(e.message||e.code))}}
+async function delE(id){await db.doc(`trips/${code}/expenses/${id}`).delete()}
+function stats(){const paid={},owe={};M.forEach(m=>{paid[m.id]=0;owe[m.id]=0});
+ EX.forEach(e=>{paid[e.paid]=(paid[e.paid]||0)+e.amt;for(const[k,v]of Object.entries(e.shares))owe[k]=(owe[k]||0)+v});return{paid,owe}}
+function net(){const{paid,owe}=stats(),n={};M.forEach(m=>n[m.id]=paid[m.id]-owe[m.id]);return n}
+function settle(){const n=net(),c=[],d=[],out=[];for(const[k,v]of Object.entries(n)){if(v>0)c.push([k,v]);else if(v<0)d.push([k,-v])}
+ while(c.length&&d.length){c.sort((a,b)=>b[1]-a[1]);d.sort((a,b)=>b[1]-a[1]);const x=Math.min(c[0][1],d[0][1]);out.push([d[0][0],c[0][0],x]);c[0][1]-=x;d[0][1]-=x;if(!c[0][1])c.shift();if(!d[0][1])d.shift()}return out}
+function bars(o,lab){const mx=Math.max(1,...Object.values(o));return Object.entries(o).map(([k,v])=>`<div style="margin:6px 0"><div class="sp"><span>${lab(k)}</span><span>${fmt(v)}</span></div><div class="bar" style="width:${Math.max(1,v/mx*100)}%"></div></div>`).join('')}
+function vSum(){const{paid,owe}=stats(),tot=EX.reduce((a,e)=>a+e.amt,0),cat={},day={};
+ EX.forEach(e=>{cat[e.cat]=(cat[e.cat]||0)+e.amt;day[e.date]=(day[e.date]||0)+e.amt});
+ const days=Object.fromEntries(Object.entries(day).sort());const st=settle();
+ return (isAdmin()?`<button class="${T.closed?'':'p'}" style="width:100%" onclick="closeT(${!T.closed})">${T.closed?'Reopen trip':'Close trip & finalize'}</button>`:'')+(T.closed?'':'<p class="mu">Live preview. Final once the admin closes the trip.</p>')+
+ `<div class="card"><small>Total trip cost</small><h1>${fmt(tot)}</h1></div>
+ <h2>Settlement plan</h2><div class="card">${st.length?st.map(([a,b,x])=>`<div class="sp"><span>${name(a)} pays ${name(b)}</span><b>${fmt(x)}</b></div>`).join(''):'<span class="mu">All settled — nobody owes anything.</span>'}</div>
+ <h2>Paid vs consumed</h2>${M.map(m=>`<div class="card"><b>${esc(m.name)}</b><div class="sp"><small>Paid ${fmt(paid[m.id])}</small><small>Consumed ${fmt(owe[m.id])}</small></div></div>`).join('')}
+ <h2>By category</h2><div class="card">${tot?bars(cat,k=>esc(k)):'<span class="mu">No data yet.</span>'}</div>
+ <h2>Day-wise spend</h2><div class="card">${tot?bars(days,k=>esc(k)):'<span class="mu">No data yet.</span>'}</div>`}
+async function closeT(v){await db.doc('trips/'+code).update({closed:v})}
+init();
+</script></body></html>
